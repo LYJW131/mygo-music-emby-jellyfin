@@ -68,7 +68,14 @@ export interface Fake {
   close(): Promise<void>;
 }
 
-export async function startFake(): Promise<Fake> {
+export interface FakeOptions {
+  /** Leave out Jellyfin's /MusicGenres, as Airfin does. */
+  missingMusicGenres?: boolean;
+  /** The most items one listing returns, as Airfin caps it at 200. */
+  itemLimitCap?: number;
+}
+
+export async function startFake(options: FakeOptions = {}): Promise<Fake> {
   const items = library();
   const fake: Omit<Fake, "url" | "close"> = {
     requests: [],
@@ -114,7 +121,14 @@ export async function startFake(): Promise<Fake> {
       const found = items.filter((i) => i.Type === "MusicArtist");
       return send(200, { Items: found, TotalRecordCount: found.length });
     }
-    if (path === "/MusicGenres") return send(200, { Items: [{ Id: "g1", Name: "Rock", Type: "MusicGenre" }] });
+    if (path === "/MusicGenres") {
+      if (options.missingMusicGenres) return send(404, { error: "Not Found" });
+      return send(200, { Items: [{ Id: "g1", Name: "Rock", Type: "MusicGenre" }] });
+    }
+    if (path === "/Genres") {
+      if (!options.missingMusicGenres) return send(404, { error: "Not Found" });
+      return send(200, { Items: [{ Id: "g1", Name: "Rock", Type: "Genre" }], TotalRecordCount: 1 });
+    }
     let m = path.match(/^\/Users\/([^/]+)$/);
     if (m)
       return send(
@@ -137,7 +151,8 @@ export async function startFake(): Promise<Fake> {
       const term = q.get("SearchTerm")?.toLowerCase();
       if (term) found = found.filter((i) => i.Name!.toLowerCase().includes(term));
       const start = Number(q.get("StartIndex") ?? 0);
-      const limit = Number(q.get("Limit") ?? 1000);
+      const asked = Number(q.get("Limit") ?? 1000);
+      const limit = Math.min(options.itemLimitCap ?? Infinity, asked);
       return send(200, { Items: found.slice(start, start + limit), TotalRecordCount: term ? 0 : found.length });
     }
     m = path.match(/^\/Users\/[^/]+\/Items\/([^/]+)$/);
@@ -206,7 +221,10 @@ export async function startFake(): Promise<Fake> {
         return send(204);
       }
       const found = list.entries.map((e) => ({ ...byId(e.id)!, PlaylistItemId: e.entry }));
-      return send(200, { Items: found, TotalRecordCount: found.length });
+      const start = Number(q.get("StartIndex") ?? 0);
+      const asked = Number(q.get("Limit") ?? 1000);
+      const limit = Math.min(options.itemLimitCap ?? Infinity, asked);
+      return send(200, { Items: found.slice(start, start + limit), TotalRecordCount: found.length });
     }
     m = path.match(/^\/Playlists\/([^/]+)\/Items\/([^/]+)\/Move\/(\d+)$/);
     if (m) {

@@ -1,20 +1,25 @@
 // Pages: Home, an album, an artist, and the plugin's own pages by name.
 
 import { api, server, userId } from "./emby.ts";
-import { items, playlists, recent, songs } from "./library.ts";
+import { allOf, items, playlists, recent, songs } from "./library.ts";
 import { image, toAlbum, toArtist, tracksOf } from "./models.ts";
 import type { Item, Items } from "./types/emby.ts";
 import type { AlbumPage, ArtistPage, Browse, Section, Track } from "./types/music.ts";
-import { fail, t } from "./util.ts";
+import { codeOf, fail, t } from "./util.ts";
 
 const MIX = 30;
 
 export async function album({ id }: { id: string }): Promise<AlbumPage> {
-  const [item, tracks] = await Promise.all([
+  const [item, all] = await Promise.all([
     api<Item>(`/Users/{user}/Items/${encodeURIComponent(id)}`),
-    songs({ ParentId: id, SortBy: "ParentIndexNumber,IndexNumber,SortName", Limit: 5000 }),
+    allOf("/Users/{user}/Items", {
+      Recursive: true,
+      IncludeItemTypes: "Audio",
+      ParentId: id,
+      SortBy: "ParentIndexNumber,IndexNumber,SortName",
+    }),
   ]);
-  return { album: toAlbum(item), tracks };
+  return { album: toAlbum(item), tracks: tracksOf(all) };
 }
 
 /** An artist by ID, or by name where a song's tags named one Emby didn't link. */
@@ -25,21 +30,21 @@ const artistItem = (id: string): Promise<Item> =>
 
 export async function artist({ id }: { id: string }): Promise<ArtistPage> {
   const item = await artistItem(id);
-  const albumsBy = (key: string) =>
-    items({
+  const albumsBy = (key: string): Promise<Item[]> =>
+    allOf("/Users/{user}/Items", {
+      Recursive: true,
       IncludeItemTypes: "MusicAlbum",
       [key]: item.Id,
       SortBy: "ProductionYear,PremiereDate,SortName",
       SortOrder: "Descending",
-      Limit: 500,
     });
   const [tracks, own] = await Promise.all([
     songs({ ArtistIds: item.Id, SortBy: "PlayCount,SortName", SortOrder: "Descending", Limit: 50 }),
     albumsBy("AlbumArtistIds"),
   ]);
   // Someone who only sings on others' albums has those instead.
-  const albums = own.Items.length ? own : await albumsBy("ArtistIds");
-  return { artist: toArtist(item), tracks, albums: albums.Items.map(toAlbum) };
+  const albums = own.length ? own : await albumsBy("ArtistIds");
+  return { artist: toArtist(item), tracks, albums: albums.map(toAlbum) };
 }
 
 const today = (): string => {
@@ -102,16 +107,37 @@ export async function home(): Promise<Browse> {
 async function genre(id: string): Promise<Browse> {
   const [item, albums, tracks] = await Promise.all([
     api<Item>(`/Users/{user}/Items/${encodeURIComponent(id)}`),
-    items({ IncludeItemTypes: "MusicAlbum", GenreIds: id, SortBy: "SortName", Limit: 500 }),
+    allOf("/Users/{user}/Items", {
+      Recursive: true,
+      IncludeItemTypes: "MusicAlbum",
+      GenreIds: id,
+      SortBy: "SortName",
+    }),
     songs({ GenreIds: id, SortBy: "Random", Limit: 50 }),
   ]);
   return {
     title: item.Name,
     sections: [
       { title: t("Songs"), tracks },
-      { title: t("Albums"), albums: albums.Items.map(toAlbum) },
+      { title: t("Albums"), albums: albums.map(toAlbum) },
     ],
   };
+}
+
+/** Music genres, from Jellyfin's own endpoint or, where a server lacks it, from the genres its music holds. */
+async function musicGenres(): Promise<Item[]> {
+  try {
+    const res = await api<Items>("/MusicGenres", { UserId: "{user}", Recursive: true, SortBy: "SortName" });
+    return res.Items ?? [];
+  } catch (e) {
+    if (codeOf(e) !== "unavailable") throw e;
+    return allOf("/Genres", {
+      UserId: "{user}",
+      Recursive: true,
+      IncludeItemTypes: "MusicAlbum,Audio",
+      SortBy: "SortName",
+    });
+  }
 }
 
 export async function browse({ page }: { page: string }): Promise<Browse> {
@@ -135,12 +161,16 @@ export async function browse({ page }: { page: string }): Promise<Browse> {
       return { title: t("Recently Added"), sections: [{ albums: res.Items.map(toAlbum) }] };
     }
     case "artists": {
-      const res = await albumArtists({ SortBy: "SortName", Limit: 5000 });
-      return { title: t("Artists"), sections: [{ artists: res.Items.map(toArtist) }] };
+      const found = await allOf("/Artists/AlbumArtists", {
+        UserId: "{user}",
+        Recursive: true,
+        SortBy: "SortName",
+      });
+      return { title: t("Artists"), sections: [{ artists: found.map(toArtist) }] };
     }
     case "genres": {
-      const res = await api<Items>("/MusicGenres", { UserId: "{user}", Recursive: true, SortBy: "SortName" });
-      const links = res.Items.map((g) => ({
+      const found = await musicGenres();
+      const links = found.map((g) => ({
         title: g.Name ?? "",
         page: `genre:${g.Id}`,
         imageUrl: image(g.Id, g.ImageTags?.Primary),

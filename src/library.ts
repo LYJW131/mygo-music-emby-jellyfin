@@ -16,6 +16,25 @@ export const items = (params: Params): Promise<Items> =>
 export const songs = async (params: Params): Promise<Track[]> =>
   tracksOf((await items({ IncludeItemTypes: "Audio", ...params })).Items);
 
+/**
+ * Every item of a listing, a page at a time. A server may return fewer than
+ * the limit asked for (Airfin caps it at 200), so a short page is only the
+ * end when the server says how many there are or returns none.
+ */
+export async function allOf(path: string, params: Params = {}): Promise<Item[]> {
+  const all: Item[] = [];
+  for (;;) {
+    const res = await api<Items>(path, { ...params, StartIndex: all.length, Limit: PAGE_LIST });
+    const page = res.Items ?? [];
+    all.push(...page);
+    const total = res.TotalRecordCount ?? 0;
+    if (!page.length) return all;
+    if (total > 0 ? all.length >= total : page.length < PAGE_LIST) return all;
+  }
+}
+
+const PAGE_LIST = 200;
+
 export async function liked({ offset = 0 }: { offset?: number }): Promise<{ tracks: Track[]; more: boolean }> {
   const res = await items({
     IncludeItemTypes: "Audio",
@@ -24,7 +43,11 @@ export async function liked({ offset = 0 }: { offset?: number }): Promise<{ trac
     StartIndex: offset,
     Limit: PAGE,
   });
-  return { tracks: tracksOf(res.Items), more: res.Items.length === PAGE };
+  const total = res.TotalRecordCount ?? 0;
+  return {
+    tracks: tracksOf(res.Items),
+    more: total > 0 ? offset + res.Items.length < total : res.Items.length === PAGE,
+  };
 }
 
 export async function isLiked({ ids }: { ids: string[] }): Promise<Record<string, boolean>> {
@@ -50,7 +73,11 @@ export async function savedAlbums({ offset = 0 }: { offset?: number }): Promise<
     StartIndex: offset,
     Limit: PAGE,
   });
-  return { albums: res.Items.map(toAlbum), more: res.Items.length === PAGE };
+  const total = res.TotalRecordCount ?? 0;
+  return {
+    albums: res.Items.map(toAlbum),
+    more: total > 0 ? offset + res.Items.length < total : res.Items.length === PAGE,
+  };
 }
 
 export const recent = (limit = 50): Promise<Track[]> =>
@@ -72,17 +99,8 @@ export async function playlists(): Promise<Playlist[]> {
 }
 
 /** A playlist's entries, each with the PlaylistItemId Emby moves and removes it by. */
-async function entries(id: string): Promise<Item[]> {
-  const all: Item[] = [];
-  for (;;) {
-    const res = await api<Items>(`/Playlists/${encodeURIComponent(id)}/Items`, {
-      UserId: "{user}",
-      StartIndex: all.length,
-      Limit: 1000,
-    });
-    all.push(...res.Items);
-    if (res.Items.length < 1000) return all;
-  }
+function entries(id: string): Promise<Item[]> {
+  return allOf(`/Playlists/${encodeURIComponent(id)}/Items`, { UserId: "{user}" });
 }
 
 export async function playlist({ id }: { id: string }): Promise<Playlist> {

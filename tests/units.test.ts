@@ -61,6 +61,17 @@ test("what plays as it is, and what's transcoded", () => {
     quality: "high",
     bitRate: 256_000,
   });
+  // A server that can't transcode plays the file as it is, at any quality.
+  assert.deepEqual(choose({ ...src("flac", "flac", 1_000_000), SupportsTranscoding: false }, "high"), {
+    direct: "flac",
+    quality: "lossless",
+    bitRate: 1_000_000,
+  });
+  assert.deepEqual(choose({ ...src("mp3", "mp3", 320_000), SupportsTranscoding: false }, "standard"), {
+    direct: "mp3",
+    quality: "high",
+    bitRate: 320_000,
+  });
 });
 
 test("lyrics events become lines, a second at the same time its translation", () => {

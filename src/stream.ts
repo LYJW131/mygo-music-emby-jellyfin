@@ -60,6 +60,9 @@ export function choose(source: MediaSource, quality = ""): Choice {
     return lossless ? { codec: "flac", quality: "lossless" } : { codec: "mp3", bitRate: CAPS.high, quality: "high" };
   }
   if (direct && !lossless && rate > 0 && rate <= cap * 1.05) return { direct, quality, bitRate: rate };
+  // A server that can't transcode plays the file as it is, whatever quality was asked for.
+  if (direct && source.SupportsTranscoding === false)
+    return { direct, quality: lossless ? "lossless" : "high", bitRate: rate || undefined };
   return { codec: "mp3", bitRate: cap, quality };
 }
 

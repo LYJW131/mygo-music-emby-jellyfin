@@ -21,6 +21,8 @@ export interface MediaSource {
   Container?: string;
   Size?: number;
   Bitrate?: number;
+  SupportsDirectStream?: boolean;
+  SupportsTranscoding?: boolean;
   MediaStreams?: MediaStream[];
 }
 

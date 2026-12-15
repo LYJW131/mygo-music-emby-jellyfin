@@ -184,6 +184,29 @@ for (const [how, open] of [
     assert.equal(lists.find((p: { id: string }) => p.id === list.id).mine, true);
   });
 
+test("genres fall back to /Genres where the server has no /MusicGenres", async () => {
+  const other = await startFake({ missingMusicGenres: true });
+  try {
+    const { api } = await load({ settings: { server: other.url, apiKey: KEY } });
+    assert.deepEqual((await api.browse({ page: "genres" })).sections[0].links, [{ title: "Rock", page: "genre:g1" }]);
+  } finally {
+    await other.close();
+  }
+});
+
+test("a listing the server caps is read a page at a time", async () => {
+  const other = await startFake({ itemLimitCap: 2 });
+  try {
+    const { api } = await load({ settings: { server: other.url, apiKey: KEY } });
+    assert.equal((await api.album({ id: "a1" })).tracks.length, 4);
+    const list = await api.createPlaylist({ name: "Capped" });
+    await api.addToPlaylist({ id: list.id, trackIds: ["s1", "s2", "s3", "s4"] });
+    assert.equal((await api.playlist({ id: list.id })).tracks.length, 4);
+  } finally {
+    await other.close();
+  }
+});
+
 test("songs play as the files are when the app can, else transcoded", async () => {
   const { api } = await withKey();
   const alac = await api.stream({ id: "s1", quality: "lossless" });
