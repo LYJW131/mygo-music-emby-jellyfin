@@ -38,6 +38,7 @@ export interface Item {
   Name?: string;
   Type?: string;
   MediaType?: string | null;
+  CollectionType?: string | null;
   Container?: string;
   RunTimeTicks?: number;
   IndexNumber?: number;

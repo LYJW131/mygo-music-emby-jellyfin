@@ -124,20 +124,38 @@ async function genre(id: string): Promise<Browse> {
   };
 }
 
-/** Music genres, from Jellyfin's own endpoint or, where a server lacks it, from the genres its music holds. */
+/** Music genres, from Jellyfin's music genres endpoint or, where a server lacks it, from /Genres for each music library. */
 async function musicGenres(): Promise<Item[]> {
   try {
     const res = await api<Items>("/MusicGenres", { UserId: "{user}", Recursive: true, SortBy: "SortName" });
     return res.Items ?? [];
   } catch (e) {
     if (codeOf(e) !== "unavailable") throw e;
-    return allOf("/Genres", {
-      UserId: "{user}",
-      Recursive: true,
-      IncludeItemTypes: "MusicAlbum,Audio",
-      SortBy: "SortName",
-    });
   }
+  // Jellyfin's Genres endpoint answers with music genres when given a music library.
+  const views = await api<Items>("/Users/{user}/Views");
+  const libraries = (views.Items ?? []).filter((view) => view.CollectionType === "music");
+  const genres: Item[] = [];
+  const seen = new Set<string>();
+  for (const library of libraries) {
+    const found = await allOf("/Genres", {
+      UserId: "{user}",
+      ParentId: library.Id,
+      SortBy: "SortName",
+      SortOrder: "Ascending",
+      Recursive: true,
+      Fields: "PrimaryImageAspectRatio,ItemCounts",
+    });
+    for (const genre of found) {
+      const key = (genre.Name ?? "").toLowerCase();
+      if (key) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      genres.push(genre);
+    }
+  }
+  return genres.sort((a, b) => (a.Name ?? "").localeCompare(b.Name ?? ""));
 }
 
 export async function browse({ page }: { page: string }): Promise<Browse> {

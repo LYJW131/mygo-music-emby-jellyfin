@@ -184,11 +184,14 @@ for (const [how, open] of [
     assert.equal(lists.find((p: { id: string }) => p.id === list.id).mine, true);
   });
 
-test("genres fall back to /Genres where the server has no /MusicGenres", async () => {
+test("genres fall back to /Genres for the music library where the server has no /MusicGenres", async () => {
   const other = await startFake({ missingMusicGenres: true });
   try {
     const { api } = await load({ settings: { server: other.url, apiKey: KEY } });
     assert.deepEqual((await api.browse({ page: "genres" })).sections[0].links, [{ title: "Rock", page: "genre:g1" }]);
+    const request = other.requests.find((r) => r.path === "/Genres");
+    assert.equal(request?.query.get("ParentId"), "lib-music");
+    assert.equal(request?.query.get("IncludeItemTypes"), null);
   } finally {
     await other.close();
   }

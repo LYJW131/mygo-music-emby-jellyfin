@@ -127,9 +127,17 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     }
     if (path === "/Genres") {
       if (!options.missingMusicGenres) return send(404, { error: "Not Found" });
+      if (q.get("ParentId") !== "lib-music") return send(200, { Items: [], TotalRecordCount: 0 });
       return send(200, { Items: [{ Id: "g1", Name: "Rock", Type: "Genre" }], TotalRecordCount: 1 });
     }
-    let m = path.match(/^\/Users\/([^/]+)$/);
+    let m = path.match(/^\/Users\/[^/]+\/Views$/);
+    if (m) {
+      return send(200, {
+        Items: [{ Id: "lib-music", Name: "Music", Type: "CollectionFolder", CollectionType: "music" }],
+        TotalRecordCount: 1,
+      });
+    }
+    m = path.match(/^\/Users\/([^/]+)$/);
     if (m)
       return send(
         200,
